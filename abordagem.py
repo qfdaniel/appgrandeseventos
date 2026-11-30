@@ -1726,6 +1726,14 @@ def tela_tt(client, spread_id):
         st.session_state.tt_duplicado = False
     if "tt_num_canais" not in st.session_state:
         st.session_state["tt_num_canais"] = 1
+    if "tt_conflitos_freq" not in st.session_state:
+        st.session_state["tt_conflitos_freq"] = []
+
+    def check_freq_tt_callback():
+        n_c = st.session_state.get("tt_num_canais", 1)
+        freqs_atuais = [st.session_state.get(f"tt_freq_{i}", "") for i in range(n_c)]
+        st.session_state["tt_conflitos_freq"] = verificar_conflito_frequencia_tt(client, spread_id, freqs_atuais)
+        st.session_state.tt_success = None
 
     fuso_evento = obter_fuso_horario_evento(client, spread_id)
     lista_paises = obter_lista_paises()
@@ -1787,7 +1795,8 @@ def tela_tt(client, spread_id):
         freq_c1 = c6.text_input(
             label_canal_1,
             placeholder="Ex: 450,125",
-            key="tt_freq_0"
+            key="tt_freq_0",
+            on_change=check_freq_tt_callback
         )
 
         # Canais adicionais (Canal 2 em diante)
@@ -1798,14 +1807,16 @@ def tela_tt(client, spread_id):
                 fa = col_a.text_input(
                     f"Canal {idx_c + 1} (MHz) - NNN,NNN {OBRIG}",
                     placeholder="Ex: 450,250",
-                    key=f"tt_freq_{idx_c}"
+                    key=f"tt_freq_{idx_c}",
+                    on_change=check_freq_tt_callback
                 )
                 freqs_digitadas.append(fa)
                 if idx_c + 1 < n_canais:
                     fb = col_b.text_input(
                         f"Canal {idx_c + 2} (MHz) - NNN,NNN {OBRIG}",
                         placeholder="Ex: 450,375",
-                        key=f"tt_freq_{idx_c + 1}"
+                        key=f"tt_freq_{idx_c + 1}",
+                        on_change=check_freq_tt_callback
                     )
                     freqs_digitadas.append(fb)
 
@@ -1819,6 +1830,9 @@ def tela_tt(client, spread_id):
                 ultimo_idx = st.session_state["tt_num_canais"] - 1
                 st.session_state.pop(f"tt_freq_{ultimo_idx}", None)
                 st.session_state["tt_num_canais"] -= 1
+                freqs_restantes = [st.session_state.get(f"tt_freq_{i}", "") for i in range(st.session_state["tt_num_canais"])]
+                st.session_state["tt_conflitos_freq"] = verificar_conflito_frequencia_tt(client, spread_id, freqs_restantes)
+                st.session_state.tt_success = None
                 st.rerun()
         else:
             _, b_add = st.columns(2)
@@ -1827,7 +1841,7 @@ def tela_tt(client, spread_id):
                 st.rerun()
 
         # Alerta em tempo real caso alguma frequência digitada já conste nas etiquetas T&T
-        conflitos_freq_tt = verificar_conflito_frequencia_tt(client, spread_id, freqs_digitadas)
+        conflitos_freq_tt = st.session_state.get("tt_conflitos_freq", [])
         if conflitos_freq_tt:
             linhas_conf = "<br>".join(conflitos_freq_tt)
             st.markdown(
@@ -1993,6 +2007,7 @@ def tela_tt(client, spread_id):
                 if status == "OK":
                     carregar_registros_tt.clear()
                     st.session_state["tt_limpar_numeracao"] = True
+                    st.session_state["tt_conflitos_freq"] = []
                     st.session_state.tt_success = "Equipamento registrado com sucesso! Caso queira registrar outro equipamento dessa entidade, altere os campos necessários e Registre."
                     st.rerun()
                 elif status == "DUPLICADO":
@@ -2004,6 +2019,7 @@ def tela_tt(client, spread_id):
     if botao_voltar(key="voltar_tt"):
         st.session_state.tt_success = None
         st.session_state.tt_duplicado = False
+        st.session_state["tt_conflitos_freq"] = []
         st.session_state["tt_limpar_numeracao"] = True
         for i in range(st.session_state.get("tt_num_canais", 1)):
             st.session_state.pop(f"tt_freq_{i}", None)
