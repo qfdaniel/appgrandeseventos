@@ -273,6 +273,64 @@ def verificar_conflito_etiqueta(client, spreadsheet_id, num_etiqueta_str: str) -
                 detalhes.append(f"Equip.: {r[idx_eq]}")
             return " | ".join(detalhes)
     return None
+
+def _parse_freq_num(valor: str) -> Optional[float]:
+    txt = str(valor or "").strip()
+    if not txt:
+        return None
+    try:
+        v = float(txt.replace(",", "."))
+        return round(v, 6) if v > 0 else None
+    except ValueError:
+        return None
+def verificar_conflito_frequencia_tt(client, spreadsheet_id, freqs_digitadas: List[str]) -> List[str]:
+    """Verifica se alguma frequência informada já existe na coluna Freq dos registros T&T cadastrados."""
+    alvos = []
+    vistos = set()
+    for f in freqs_digitadas:
+        f_str = (f or "").strip()
+        f_num = _parse_freq_num(f_str)
+        if f_num is not None and f_num not in vistos:
+            vistos.add(f_num)
+            alvos.append((f_str, f_num))
+    if not alvos:
+        return []
+
+    headers, rows = carregar_registros_tt(client, spreadsheet_id)
+    if not rows:
+        return []
+
+    chaves = [_classificar_coluna_tt(h) for h in headers]
+    if "Freq" not in chaves:
+        return []
+
+    idx_freq = chaves.index("Freq")
+    idx_ent  = chaves.index("Entidade") if "Entidade" in chaves else None
+    idx_eq   = chaves.index("Equipamento") if "Equipamento" in chaves else None
+    idx_etiq = chaves.index("Etiqueta") if "Etiqueta" in chaves else None
+    idx_num  = chaves.index("Num_Etiqueta") if "Num_Etiqueta" in chaves else None
+
+    conflitos = []
+    for f_str, f_num in alvos:
+        for r in rows:
+            cell_freq = r[idx_freq] if idx_freq < len(r) else ""
+            if not cell_freq:
+                continue
+            partes = re.split(r"[;/\n]+", str(cell_freq))
+            nums_linha = {_parse_freq_num(p) for p in partes}
+            if f_num in nums_linha:
+                detalhes = [f"{f_str} MHz"]
+                if idx_ent is not None and idx_ent < len(r) and r[idx_ent]:
+                    detalhes.append(f"Entidade: {r[idx_ent]}")
+                if idx_eq is not None and idx_eq < len(r) and r[idx_eq]:
+                    detalhes.append(f"Equip.: {r[idx_eq]}")
+                if idx_etiq is not None and idx_etiq < len(r) and r[idx_etiq]:
+                    detalhes.append(f"Etiqueta: {r[idx_etiq]}")
+                if idx_num is not None and idx_num < len(r) and r[idx_num]:
+                    detalhes.append(f"Nº {r[idx_num]}")
+                conflitos.append(" | ".join(detalhes))
+    return conflitos
+
 # --- HEADER ---
 def render_header(imagem_esq: str = "anatel.png", imagem_dir: str = "anatelS.png", show_logout: bool = False):
     b64_esq = _img_b64(imagem_esq)
@@ -1768,15 +1826,31 @@ def tela_tt(client, spread_id):
                 st.session_state["tt_num_canais"] += 1
                 st.rerun()
 
-        # Linha 4: Possui UTE? | Quantidade (Colunas AJ | AK)
-        c7, c8 = st.columns([2, 1])
+        # Alerta em tempo real caso alguma frequência digitada já conste nas etiquetas T&T
+        conflitos_freq_tt = verificar_conflito_frequencia_tt(client, spread_id, freqs_digitadas)
+        if conflitos_freq_tt:
+            linhas_conf = "<br>".join(conflitos_freq_tt)
+            st.markdown(
+                f"""
+                <div style="background-color: #d32f2f; color: #FFFFFF !important; -webkit-text-fill-color: #FFFFFF !important;
+                            padding: 12px; border-radius: 8px; text-align: center; font-weight: bold;
+                            margin: 8px 0 14px 0; border: 2px solid #b71c1c;">
+                    ⚠️ AVISO (apenas): Frequência já cadastrada em etiquetas (T&T)!<br>
+                    {linhas_conf}
+                </div>
+                """,
+                unsafe_allow_html=True
+            )
+
+        # Linha 4: Possui UTE? | Quantidade de equipamentos (Colunas AJ | AK)
+        c7, c8 = st.columns(2)
         ute_tt = c7.selectbox(
             f"Possui UTE? {OBRIG}",
             options=["Sim", "Não", "Solicitado, ainda não concluído", "Licenciado (SLP, SLME e outros)"],
             index=None,
             placeholder="Selecione..."
         )
-        qtde = c8.number_input(f"Quantidade {OBRIG}", min_value=1, step=1, value=None)
+        qtde = c8.number_input(f"Quantidade de equipamentos {OBRIG}", min_value=1, step=1, value=None)
 
         # Linha 5 (e 6 se Qtde > 1): Etiqueta | Número ou Faixa (Colunas AL | AM)
         num_etiqueta_final = ""
@@ -1887,7 +1961,7 @@ def tela_tt(client, spread_id):
                 else:
                     erros.append("Frequência (Canal " + ", ".join(map(str, canais_vazios)) + ")")
             if not ute_tt: erros.append("Possui UTE?")
-            if qtde is None or qtde <= 0: erros.append("Quantidade")
+            if qtde is None or qtde <= 0: erros.append("Quantidade de equipamentos")
             if not etiqueta: erros.append("Etiqueta")
             if not num_etiqueta_final: erros.append("Número ou Faixa")
 
