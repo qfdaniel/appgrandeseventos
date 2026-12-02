@@ -377,6 +377,75 @@ def verificar_conflito_frequencia_tt(client, spreadsheet_id, freqs_digitadas: Li
                     detalhes.append(f"Nº {r[idx_num]}")
                 conflitos.append(" | ".join(detalhes))
     return conflitos
+    @st.cache_data(ttl=150, show_spinner=False)
+def carregar_ute_para_verificacao(_client, spreadsheet_id) -> List[List[str]]:
+    """Lê colunas A:H da Tabela UTE para checagem rápida de frequência e largura."""
+    try:
+        planilha = abrir_planilha_selecionada(_client, spreadsheet_id)
+        aba = planilha.worksheet("Tabela UTE")
+        raw = aba.get("A2:H")
+        if not raw:
+            return []
+        return [
+            [str(r[i]).strip() if i < len(r) else "" for i in range(8)]
+            for r in raw
+            if len(r) > 4 and str(r[4]).strip() != ""
+        ]
+    except Exception:
+        return []
+
+def verificar_frequencia_ute_tt(client, spreadsheet_id, freqs_digitadas: List[str], largura_nova_khz: str = "") -> List[str]:
+    """Verifica frequência exata ou sobreposição de largura (kHz) na aba Tabela UTE."""
+    alvos = []
+    vistos = set()
+    for f in freqs_digitadas:
+        f_str = (f or "").strip()
+        f_num = _parse_freq_num(f_str)
+        if f_num is not None and f_num not in vistos:
+            vistos.add(f_num)
+            alvos.append((f_str, f_num))
+    if not alvos:
+        return []
+
+    rows_ute = carregar_ute_para_verificacao(client, spreadsheet_id)
+    if not rows_ute:
+        return []
+
+    bw_nova = _parse_bw_khz(largura_nova_khz)
+    achados = []
+
+    for f_str, f_num in alvos:
+        for r in rows_ute:
+            entidade   = r[0]
+            local      = r[3]
+            cell_freq  = r[4]
+            bw_ute_str = r[5]
+            processo   = r[7]
+            bw_ute     = _parse_bw_khz(bw_ute_str)
+
+            partes = [p.strip() for p in re.split(r"[;/\n]+", str(cell_freq)) if p.strip()]
+            for p in partes:
+                f_ute = _parse_freq_num(p)
+                if f_ute is None:
+                    continue
+                tipo = _avaliar_conflito_espectral(f_num, bw_nova, f_ute, bw_ute)
+                if not tipo:
+                    continue
+
+                if tipo == "EXATA":
+                    desc_freq = f"{f_str} MHz (exata)"
+                else:
+                    if bw_ute > 0:
+                        desc_freq = f"{f_str} MHz (sobrepõe {p} MHz / BW {bw_ute_str} kHz)"
+                    else:
+                        desc_freq = f"{f_str} MHz (sobrepõe {p} MHz)"
+
+                detalhes = [desc_freq]
+                if entidade: detalhes.append(f"Entidade: {entidade}")
+                if local:    detalhes.append(f"Local: {local}")
+                if processo: detalhes.append(f"SEI: {processo}")
+                achados.append(" | ".join(detalhes))
+    return achados
 # --- HEADER ---
 def render_header(imagem_esq: str = "anatel.png", imagem_dir: str = "anatelS.png", show_logout: bool = False):
     b64_esq = _img_b64(imagem_esq)
@@ -616,11 +685,15 @@ st.markdown(f"""
   .copyable-cell {{ cursor: pointer; color: #14337b; font-weight: bold; }}
   .copyable-cell:hover {{ text-decoration: underline; background-color: #f0f0f0; }}
 
-  /* Força texto branco em todos os alertas de fundo vermelho */
+ /* Força texto branco em todos os alertas de fundo vermelho e azul */
   div[style*="d32f2f" i],
   div[style*="d32f2f" i] *,
   div[style*="211, 47, 47"],
-  div[style*="211, 47, 47"] * {{
+  div[style*="211, 47, 47"] *,
+  div[style*="1565c0" i],
+  div[style*="1565c0" i] *,
+  div[style*="21, 101, 192"],
+  div[style*="21, 101, 192"] * {{
       color: #FFFFFF !important;
       -webkit-text-fill-color: #FFFFFF !important;
   }}
@@ -1787,12 +1860,17 @@ def tela_tt(client, spread_id):
         st.session_state["tt_num_canais"] = 1
     if "tt_conflitos_freq" not in st.session_state:
         st.session_state["tt_conflitos_freq"] = []
+    if "tt_alertas_ute" not in st.session_state:
+        st.session_state["tt_alertas_ute"] = []
 
     def check_freq_tt_callback():
         n_c = st.session_state.get("tt_num_canais", 1)
         freqs_atuais = [st.session_state.get(f"tt_freq_{i}", "") for i in range(n_c)]
         largura_atual = st.session_state.get("tt_largura", "")
         st.session_state["tt_conflitos_freq"] = verificar_conflito_frequencia_tt(
+            client, spread_id, freqs_atuais, largura_atual
+        )
+        st.session_state["tt_alertas_ute"] = verificar_frequencia_ute_tt(
             client, spread_id, freqs_atuais, largura_atual
         )
         st.session_state.tt_success = None
@@ -1879,7 +1957,7 @@ def tela_tt(client, spread_id):
                     )
                     freqs_digitadas.append(fb)
 
-        # Botões compactos para adicionar / remover canais
+       # Botões compactos para adicionar / remover canais
         if n_canais > 1:
             b_add, b_rem = st.columns(2)
             if b_add.button("➕ Adicionar canal", key="btn_add_canal", use_container_width=True):
@@ -1894,6 +1972,9 @@ def tela_tt(client, spread_id):
                 st.session_state["tt_conflitos_freq"] = verificar_conflito_frequencia_tt(
                     client, spread_id, freqs_restantes, largura_atual
                 )
+                st.session_state["tt_alertas_ute"] = verificar_frequencia_ute_tt(
+                    client, spread_id, freqs_restantes, largura_atual
+                )
                 st.session_state.tt_success = None
                 st.rerun()
         else:
@@ -1902,7 +1983,7 @@ def tela_tt(client, spread_id):
                 st.session_state["tt_num_canais"] += 1
                 st.rerun()
 
-        # Alerta em tempo real caso alguma frequência digitada já conste ou sobreponha etiquetas T&T
+        # Alerta vermelho: frequência já cadastrada ou com sobreposição em etiquetas T&T
         conflitos_freq_tt = st.session_state.get("tt_conflitos_freq", [])
         if conflitos_freq_tt:
             linhas_conf = "<br>".join(conflitos_freq_tt)
@@ -1910,9 +1991,25 @@ def tela_tt(client, spread_id):
                 f"""
                 <div style="background-color: #d32f2f; color: #FFFFFF !important; -webkit-text-fill-color: #FFFFFF !important;
                             padding: 12px; border-radius: 8px; text-align: center; font-weight: bold;
-                            margin: 8px 0 14px 0; border: 2px solid #b71c1c;">
+                            margin: 8px 0 10px 0; border: 2px solid #b71c1c;">
                     ⚠️ AVISO (apenas): Frequência já cadastrada ou com sobreposição em etiquetas (T&T)!<br>
                     {linhas_conf}
+                </div>
+                """,
+                unsafe_allow_html=True
+            )
+
+        # Alerta azul: frequência localizada ou com sobreposição na base UTE
+        alertas_ute_tt = st.session_state.get("tt_alertas_ute", [])
+        if alertas_ute_tt:
+            linhas_ute = "<br>".join(alertas_ute_tt)
+            st.markdown(
+                f"""
+                <div style="background-color: #1565c0; color: #FFFFFF !important; -webkit-text-fill-color: #FFFFFF !important;
+                            padding: 12px; border-radius: 8px; text-align: center; font-weight: bold;
+                            margin: 8px 0 14px 0; border: 2px solid #0d47a1;">
+                    ℹ️ BASE UTE: Frequência encontrada na Tabela UTE!<br>
+                    {linhas_ute}
                 </div>
                 """,
                 unsafe_allow_html=True
@@ -2079,6 +2176,7 @@ def tela_tt(client, spread_id):
                     carregar_registros_tt.clear()
                     st.session_state["tt_limpar_numeracao"] = True
                     st.session_state["tt_conflitos_freq"] = []
+                    st.session_state["tt_alertas_ute"] = []
                     st.session_state.tt_success = "Equipamento registrado com sucesso! Caso queira registrar outro equipamento dessa entidade, altere os campos necessários e Registre."
                     st.rerun()
                 elif status == "DUPLICADO":
@@ -2091,6 +2189,7 @@ def tela_tt(client, spread_id):
         st.session_state.tt_success = None
         st.session_state.tt_duplicado = False
         st.session_state["tt_conflitos_freq"] = []
+        st.session_state["tt_alertas_ute"] = []
         st.session_state["tt_limpar_numeracao"] = True
         st.session_state.pop("tt_largura", None)
         for i in range(st.session_state.get("tt_num_canais", 1)):
