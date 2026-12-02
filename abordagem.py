@@ -377,7 +377,8 @@ def verificar_conflito_frequencia_tt(client, spreadsheet_id, freqs_digitadas: Li
                     detalhes.append(f"Nº {r[idx_num]}")
                 conflitos.append(" | ".join(detalhes))
     return conflitos
-    @st.cache_data(ttl=150, show_spinner=False)
+    
+@st.cache_data(ttl=150, show_spinner=False)
 def carregar_ute_para_verificacao(_client, spreadsheet_id) -> List[List[str]]:
     """Lê colunas A:H da Tabela UTE para checagem rápida de frequência e largura."""
     try:
