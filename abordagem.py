@@ -81,6 +81,7 @@ def _classificar_coluna_tt(nome_col: str) -> str:
     if "contato" in s: return "Contato"
     if "equip" in s: return "Equipamento"
     if "freq" in s: return "Freq"
+    if "banda" in s or "largura" in s or "khz" in s or s == "bw": return "Banda_kHz"
     if "ute" in s: return "UTE?"
     if "qtd" in s or "quant" in s: return "Qtde"
     if "numero" in s or "faixa" in s or "nº" in s or "num" in s: return "Num_Etiqueta"
@@ -131,7 +132,7 @@ EQUIP_TT_OPCOES = [
 
 ETIQUETA_TT_OPCOES = ["Autorizado", "Não permitido"]
 
-COLS_PADRAO_TT = ["Entidade", "País", "Data", "Contato", "Equipamento", "Freq", "UTE?", "Qtde", "Etiqueta", "Número ou Faixa"]
+COLS_PADRAO_TT = ["Entidade", "País", "Data", "Hora", "Contato", "Equipamento", "Freq", "Banda kHz", "UTE?", "Qtde", "Etiqueta", "Número ou Faixa"]
 
 @st.cache_data(ttl=86400, show_spinner=False)
 def obter_lista_paises() -> List[str]:
@@ -223,7 +224,7 @@ def carregar_registros_tt(_client, spreadsheet_id):
     try:
         planilha = abrir_planilha_selecionada(_client, spreadsheet_id)
         aba = planilha.worksheet("Abordagem")
-        raw = aba.get("AD1:AN")
+        raw = aba.get("AD1:AO")
         if not raw:
             return COLS_PADRAO_TT, []
 
@@ -1145,14 +1146,15 @@ def inserir_equipamento_tt(_client, spreadsheet_id, dados_tt: Dict[str, str]) ->
             "Contato": str(dados_tt.get("Contato", "")).strip(),
             "Equipamento": str(dados_tt.get("Equipamento", "")).strip(),
             "Freq": str(dados_tt.get("Freq", "")).strip(),
+            "Banda_kHz": str(dados_tt.get("Banda_kHz", "")).strip(),
             "UTE?": str(dados_tt.get("UTE?", "")).strip(),
             "Qtde": qtde_num,
             "Etiqueta": str(dados_tt.get("Etiqueta", "")).strip(),
             "Num_Etiqueta": str(dados_tt.get("Num_Etiqueta", "")).strip()
         }
 
-        # Lê cabeçalhos reais de AD1:AN1 para respeitar exatamente a ordem das colunas da planilha
-        hdr_raw = aba.get("AD1:AN1")
+        # Lê cabeçalhos reais de AD1:AO1 para respeitar exatamente a ordem das colunas da planilha
+        hdr_raw = aba.get("AD1:AO1")
         headers = [str(c).strip() for c in hdr_raw[0]] if (hdr_raw and hdr_raw[0]) else []
         while headers and headers[-1] == "":
             headers.pop()
@@ -1231,9 +1233,9 @@ def _buscar_por_texto_livre(client, spreadsheet_id, termos: str, abas: List[str]
                     if not achados_em.empty:
                         resultados.append(achados_em)
 
-                # 2. Bloco de Equipamentos Etiquetados T&T (AD em diante -> dinâmico AD:AN)
+               # 2. Bloco de Equipamentos Etiquetados T&T (AD em diante -> dinâmico AD:AO)
                 if len(all_vals[0]) >= 30:
-                    header_tt_raw = [str(c).strip() for c in all_vals[0][29:40]]
+                    header_tt_raw = [str(c).strip() for c in all_vals[0][29:41]]
                     while header_tt_raw and header_tt_raw[-1] == "":
                         header_tt_raw.pop()
                     if header_tt_raw:
@@ -1304,12 +1306,15 @@ def render_ocorrencia_readonly(row: pd.Series, key_prefix: str):
                 st.text_input("Hora (HH:mm)", value=hora_tt_val, disabled=True, key=f"{key_prefix}_hr_tt")
             st.text_input("Contato (Nome - Telefone)", value=_get_tt_val(row, "Contato"), disabled=True, key=f"{key_prefix}_cont")
             st.text_input("Equipamento", value=_get_tt_val(row, "Equipamento"), disabled=True, key=f"{key_prefix}_eq")
-        with c2:
+       with c2:
             freq_tt_val = _get_tt_val(row, "Freq")
             if ";" in freq_tt_val:
                 st.text_area("Frequências (MHz)", value=freq_tt_val, height=70, disabled=True, key=f"{key_prefix}_frq_tt")
             else:
                 st.text_input("Frequência (MHz)", value=freq_tt_val, disabled=True, key=f"{key_prefix}_frq_tt")
+            larg_tt_val = _get_tt_val(row, "Banda_kHz")
+            if larg_tt_val:
+                st.text_input("Largura (kHz)", value=larg_tt_val, disabled=True, key=f"{key_prefix}_bw_tt")
             st.text_input("Possui UTE?", value=_get_tt_val(row, "UTE?"), disabled=True, key=f"{key_prefix}_ute_tt")
             st.text_input("Quantidade", value=_get_tt_val(row, "Qtde"), disabled=True, key=f"{key_prefix}_qtd")
             st.text_input("Etiqueta", value=_get_tt_val(row, "Etiqueta"), disabled=True, key=f"{key_prefix}_etiq")
@@ -1755,7 +1760,7 @@ def tela_tt(client, spread_id):
             placeholder="Selecione o país..."
         )
 
-        # Linha 2: Data | Contato (ou Data | Hora + Contato se a planilha tiver coluna Hora)
+        # Linha 2: Data | Hora + Contato (Colunas AF | AG | AH)
         hora_tt = None
         if tem_coluna_hora:
             c3, c4 = st.columns(2)
@@ -1778,7 +1783,7 @@ def tela_tt(client, spread_id):
             )
             contato = c4.text_input(f"Contato (Nome - Telefone) {OBRIG}")
 
-        # Linha 3: Equipamento | Frequência Canal 1 (Colunas AH | AI)
+        # Linha 3: Equipamento | Frequência Canal 1 (Colunas AI | AJ)
         n_canais = st.session_state["tt_num_canais"]
         c5, c6 = st.columns(2)
         equipamento = c5.selectbox(
@@ -1794,7 +1799,6 @@ def tela_tt(client, spread_id):
         )
         freq_c1 = c6.text_input(
             label_canal_1,
-            placeholder="Ex: 450,125",
             key="tt_freq_0",
             on_change=check_freq_tt_callback
         )
@@ -1806,7 +1810,6 @@ def tela_tt(client, spread_id):
                 col_a, col_b = st.columns(2)
                 fa = col_a.text_input(
                     f"Canal {idx_c + 1} (MHz) - NNN,NNN {OBRIG}",
-                    placeholder="Ex: 450,250",
                     key=f"tt_freq_{idx_c}",
                     on_change=check_freq_tt_callback
                 )
@@ -1814,7 +1817,6 @@ def tela_tt(client, spread_id):
                 if idx_c + 1 < n_canais:
                     fb = col_b.text_input(
                         f"Canal {idx_c + 2} (MHz) - NNN,NNN {OBRIG}",
-                        placeholder="Ex: 450,375",
                         key=f"tt_freq_{idx_c + 1}",
                         on_change=check_freq_tt_callback
                     )
@@ -1856,32 +1858,33 @@ def tela_tt(client, spread_id):
                 unsafe_allow_html=True
             )
 
-        # Linha 4: Possui UTE? | Quantidade de equipamentos (Colunas AJ | AK)
+        # Linha 4: Largura (kHz) | Possui UTE? (Colunas AK | AL)
         c7, c8 = st.columns(2)
-        ute_tt = c7.selectbox(
+        largura_tt = c7.text_input(f"Largura (kHz) {OBRIG}")
+        ute_tt = c8.selectbox(
             f"Possui UTE? {OBRIG}",
             options=["Sim", "Não", "Solicitado, ainda não concluído", "Licenciado (SLP, SLME e outros)"],
             index=None,
             placeholder="Selecione..."
         )
-        qtde = c8.number_input(f"Quantidade de equipamentos {OBRIG}", min_value=1, step=1, value=None)
 
-        # Linha 5 (e 6 se Qtde > 1): Etiqueta | Número ou Faixa (Colunas AL | AM)
+        # Linha 5: Quantidade de equipamentos | Etiqueta (Colunas AM | AN)
+        c9, c10 = st.columns(2)
+        qtde = c9.number_input(f"Quantidade de equipamentos {OBRIG}", min_value=1, step=1, value=None)
+        etiqueta = c10.selectbox(
+            f"Etiqueta {OBRIG}",
+            options=ETIQUETA_TT_OPCOES,
+            index=None,
+            placeholder="Selecione..."
+        )
+
+        # Linha 6: Número ou Faixa (Coluna AO)
         num_etiqueta_final = ""
         ini_clean, fim_clean = "", ""
         if qtde is not None and qtde > 1:
-            c9, _ = st.columns(2)
-            etiqueta = c9.selectbox(
-                f"Etiqueta {OBRIG}",
-                options=ETIQUETA_TT_OPCOES,
-                index=None,
-                placeholder="Selecione..."
-            )
-
-            c10, c11 = st.columns(2)
-            etiq_ini = c10.text_input(
+            c11, c12 = st.columns(2)
+            etiq_ini = c11.text_input(
                 f"Nº Etiqueta Inicial {OBRIG}",
-                placeholder="Ex: 0001",
                 key="tt_etiq_ini"
             )
             ini_clean = (etiq_ini or "").strip()
@@ -1894,9 +1897,8 @@ def tela_tt(client, spread_id):
                 else:
                     st.session_state["tt_etiq_fim"] = ""
 
-            etiq_fim = c11.text_input(
+            etiq_fim = c12.text_input(
                 f"Nº Etiqueta Final {OBRIG}",
-                placeholder="Ex: 0005",
                 key="tt_etiq_fim"
             )
             fim_clean = (etiq_fim or "").strip()
@@ -1904,16 +1906,9 @@ def tela_tt(client, spread_id):
                 num_etiqueta_final = f"{ini_clean} a {fim_clean}"
         else:
             st.session_state["tt_last_etiq_seed"] = None
-            c9, c10 = st.columns(2)
-            etiqueta = c9.selectbox(
-                f"Etiqueta {OBRIG}",
-                options=ETIQUETA_TT_OPCOES,
-                index=None,
-                placeholder="Selecione..."
-            )
-            etiq_unica = c10.text_input(
+            c11, _ = st.columns(2)
+            etiq_unica = c11.text_input(
                 f"Número ou Faixa {OBRIG}",
-                placeholder="Ex: 0001",
                 key="tt_etiq_unica"
             )
             num_etiqueta_final = (etiq_unica or "").strip()
@@ -1961,6 +1956,14 @@ def tela_tt(client, spread_id):
                 (i + 1, f) for i, f in enumerate(freqs_limpas)
                 if f and ("." in f or not re.match(r"^\d+,\d+$", f))
             ]
+            largura_str = (largura_tt or "").strip()
+            largura_invalida = (
+                bool(largura_str) and (
+                    "." in largura_str
+                    or not re.match(r"^\d+(?:,\d+)?$", largura_str)
+                    or float(largura_str.replace(",", ".")) <= 0
+                )
+            )
 
             erros = []
             if not entidade or not entidade.strip(): erros.append("Entidade")
@@ -1974,6 +1977,7 @@ def tela_tt(client, spread_id):
                     erros.append("Frequência (MHz)")
                 else:
                     erros.append("Frequência (Canal " + ", ".join(map(str, canais_vazios)) + ")")
+            if not largura_str: erros.append("Largura (kHz)")
             if not ute_tt: erros.append("Possui UTE?")
             if qtde is None or qtde <= 0: erros.append("Quantidade de equipamentos")
             if not etiqueta: erros.append("Etiqueta")
@@ -1983,7 +1987,9 @@ def tela_tt(client, spread_id):
                 st.error("Preencha todos os campos obrigatórios: " + ", ".join(erros))
             elif canais_invalidos:
                 detalhes_inv = ", ".join([f"Canal {idx} ('{val}')" for idx, val in canais_invalidos])
-                st.error(f"A Frequência deve conter apenas números e vírgula (sem ponto), no formato NNN,NNN (ex: 450,125). Verifique: {detalhes_inv}.")
+                st.error(f"A Frequência deve conter apenas números e vírgula (sem ponto), no formato NNN,NNN. Verifique: {detalhes_inv}.")
+            elif largura_invalida:
+                st.error("A Largura (kHz) deve ser um número maior que zero, usando vírgula para decimais (sem ponto).")
             elif len(set(freqs_limpas)) != len(freqs_limpas):
                 st.error("Há frequências repetidas entre os canais informados. Corrija ou remova o canal duplicado.")
             elif qtde is not None and qtde > 1 and ini_clean.isdigit() and fim_clean.isdigit() and int(fim_clean) < int(ini_clean):
@@ -1998,6 +2004,7 @@ def tela_tt(client, spread_id):
                     "Contato": contato.strip(),
                     "Equipamento": equipamento,
                     "Freq": freq_final_str,
+                    "Banda_kHz": largura_str,
                     "UTE?": ute_tt,
                     "Qtde": int(qtde),
                     "Etiqueta": etiqueta,
