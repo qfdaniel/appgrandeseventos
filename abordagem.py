@@ -1306,7 +1306,7 @@ def render_ocorrencia_readonly(row: pd.Series, key_prefix: str):
                 st.text_input("Hora (HH:mm)", value=hora_tt_val, disabled=True, key=f"{key_prefix}_hr_tt")
             st.text_input("Contato (Nome - Telefone)", value=_get_tt_val(row, "Contato"), disabled=True, key=f"{key_prefix}_cont")
             st.text_input("Equipamento", value=_get_tt_val(row, "Equipamento"), disabled=True, key=f"{key_prefix}_eq")
-       with c2:
+        with c2:
             freq_tt_val = _get_tt_val(row, "Freq")
             if ";" in freq_tt_val:
                 st.text_area("Frequências (MHz)", value=freq_tt_val, height=70, disabled=True, key=f"{key_prefix}_frq_tt")
