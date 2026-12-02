@@ -284,8 +284,34 @@ def _parse_freq_num(valor: str) -> Optional[float]:
         return round(v, 6) if v > 0 else None
     except ValueError:
         return None
-def verificar_conflito_frequencia_tt(client, spreadsheet_id, freqs_digitadas: List[str]) -> List[str]:
-    """Verifica se alguma frequência informada já existe na coluna Freq dos registros T&T cadastrados."""
+
+def _parse_bw_khz(valor: str) -> float:
+    txt = str(valor or "").strip()
+    if not txt:
+        return 0.0
+    try:
+        v = float(txt.replace(",", "."))
+        return v if v > 0 else 0.0
+    except ValueError:
+        return 0.0
+
+def _avaliar_conflito_espectral(f_nova_mhz: float, bw_nova_khz: float, f_exist_mhz: float, bw_exist_khz: float) -> Optional[str]:
+    """Compara duas emissões em Hz inteiros. Retorna 'EXATA', 'SOBREPOSICAO' ou None."""
+    dist_hz = abs(round(f_nova_mhz * 1_000_000) - round(f_exist_mhz * 1_000_000))
+    if dist_hz == 0:
+        return "EXATA"
+
+    bw1_hz = round(bw_exist_khz * 1_000) if bw_exist_khz > 0 else 0
+    bw2_hz = round(bw_nova_khz * 1_000) if bw_nova_khz > 0 else 0
+
+    if bw1_hz == 0 and bw2_hz == 0:
+        return None
+    if bw1_hz > 0 and bw2_hz > 0:
+        return "SOBREPOSICAO" if (2 * dist_hz) < (bw1_hz + bw2_hz) else None
+    return "SOBREPOSICAO" if (2 * dist_hz) <= (bw1_hz + bw2_hz) else None
+
+def verificar_conflito_frequencia_tt(client, spreadsheet_id, freqs_digitadas: List[str], largura_nova_khz: str = "") -> List[str]:
+    """Verifica frequência exata ou sobreposição de largura (Banda kHz) nos registros T&T cadastrados."""
     alvos = []
     vistos = set()
     for f in freqs_digitadas:
@@ -306,21 +332,41 @@ def verificar_conflito_frequencia_tt(client, spreadsheet_id, freqs_digitadas: Li
         return []
 
     idx_freq = chaves.index("Freq")
+    idx_bw   = chaves.index("Banda_kHz") if "Banda_kHz" in chaves else None
     idx_ent  = chaves.index("Entidade") if "Entidade" in chaves else None
     idx_eq   = chaves.index("Equipamento") if "Equipamento" in chaves else None
     idx_etiq = chaves.index("Etiqueta") if "Etiqueta" in chaves else None
     idx_num  = chaves.index("Num_Etiqueta") if "Num_Etiqueta" in chaves else None
 
+    bw_nova = _parse_bw_khz(largura_nova_khz)
     conflitos = []
+
     for f_str, f_num in alvos:
         for r in rows:
             cell_freq = r[idx_freq] if idx_freq < len(r) else ""
             if not cell_freq:
                 continue
-            partes = re.split(r"[;/\n]+", str(cell_freq))
-            nums_linha = {_parse_freq_num(p) for p in partes}
-            if f_num in nums_linha:
-                detalhes = [f"{f_str} MHz"]
+            bw_exist_str = r[idx_bw] if (idx_bw is not None and idx_bw < len(r)) else ""
+            bw_exist = _parse_bw_khz(bw_exist_str)
+
+            partes = [p.strip() for p in re.split(r"[;/\n]+", str(cell_freq)) if p.strip()]
+            for p in partes:
+                f_exist = _parse_freq_num(p)
+                if f_exist is None:
+                    continue
+                tipo = _avaliar_conflito_espectral(f_num, bw_nova, f_exist, bw_exist)
+                if not tipo:
+                    continue
+
+                if tipo == "EXATA":
+                    desc_freq = f"{f_str} MHz (exata)"
+                else:
+                    if bw_exist > 0:
+                        desc_freq = f"{f_str} MHz (sobrepõe {p} MHz / BW {bw_exist_str} kHz)"
+                    else:
+                        desc_freq = f"{f_str} MHz (sobrepõe {p} MHz)"
+
+                detalhes = [desc_freq]
                 if idx_ent is not None and idx_ent < len(r) and r[idx_ent]:
                     detalhes.append(f"Entidade: {r[idx_ent]}")
                 if idx_eq is not None and idx_eq < len(r) and r[idx_eq]:
@@ -331,7 +377,6 @@ def verificar_conflito_frequencia_tt(client, spreadsheet_id, freqs_digitadas: Li
                     detalhes.append(f"Nº {r[idx_num]}")
                 conflitos.append(" | ".join(detalhes))
     return conflitos
-
 # --- HEADER ---
 def render_header(imagem_esq: str = "anatel.png", imagem_dir: str = "anatelS.png", show_logout: bool = False):
     b64_esq = _img_b64(imagem_esq)
@@ -1737,7 +1782,10 @@ def tela_tt(client, spread_id):
     def check_freq_tt_callback():
         n_c = st.session_state.get("tt_num_canais", 1)
         freqs_atuais = [st.session_state.get(f"tt_freq_{i}", "") for i in range(n_c)]
-        st.session_state["tt_conflitos_freq"] = verificar_conflito_frequencia_tt(client, spread_id, freqs_atuais)
+        largura_atual = st.session_state.get("tt_largura", "")
+        st.session_state["tt_conflitos_freq"] = verificar_conflito_frequencia_tt(
+            client, spread_id, freqs_atuais, largura_atual
+        )
         st.session_state.tt_success = None
 
     fuso_evento = obter_fuso_horario_evento(client, spread_id)
@@ -1833,7 +1881,10 @@ def tela_tt(client, spread_id):
                 st.session_state.pop(f"tt_freq_{ultimo_idx}", None)
                 st.session_state["tt_num_canais"] -= 1
                 freqs_restantes = [st.session_state.get(f"tt_freq_{i}", "") for i in range(st.session_state["tt_num_canais"])]
-                st.session_state["tt_conflitos_freq"] = verificar_conflito_frequencia_tt(client, spread_id, freqs_restantes)
+                largura_atual = st.session_state.get("tt_largura", "")
+                st.session_state["tt_conflitos_freq"] = verificar_conflito_frequencia_tt(
+                    client, spread_id, freqs_restantes, largura_atual
+                )
                 st.session_state.tt_success = None
                 st.rerun()
         else:
@@ -1842,7 +1893,7 @@ def tela_tt(client, spread_id):
                 st.session_state["tt_num_canais"] += 1
                 st.rerun()
 
-        # Alerta em tempo real caso alguma frequência digitada já conste nas etiquetas T&T
+        # Alerta em tempo real caso alguma frequência digitada já conste ou sobreponha etiquetas T&T
         conflitos_freq_tt = st.session_state.get("tt_conflitos_freq", [])
         if conflitos_freq_tt:
             linhas_conf = "<br>".join(conflitos_freq_tt)
@@ -1851,7 +1902,7 @@ def tela_tt(client, spread_id):
                 <div style="background-color: #d32f2f; color: #FFFFFF !important; -webkit-text-fill-color: #FFFFFF !important;
                             padding: 12px; border-radius: 8px; text-align: center; font-weight: bold;
                             margin: 8px 0 14px 0; border: 2px solid #b71c1c;">
-                    ⚠️ AVISO (apenas): Frequência já cadastrada em etiquetas (T&T)!<br>
+                    ⚠️ AVISO (apenas): Frequência já cadastrada ou com sobreposição em etiquetas (T&T)!<br>
                     {linhas_conf}
                 </div>
                 """,
@@ -1860,7 +1911,11 @@ def tela_tt(client, spread_id):
 
         # Linha 4: Largura (kHz) | Possui UTE? (Colunas AK | AL)
         c7, c8 = st.columns(2)
-        largura_tt = c7.text_input(f"Largura (kHz) {OBRIG}")
+        largura_tt = c7.text_input(
+            f"Largura (kHz) {OBRIG}",
+            key="tt_largura",
+            on_change=check_freq_tt_callback
+        )
         ute_tt = c8.selectbox(
             f"Possui UTE? {OBRIG}",
             options=["Sim", "Não", "Solicitado, ainda não concluído", "Licenciado (SLP, SLME e outros)"],
@@ -2028,6 +2083,7 @@ def tela_tt(client, spread_id):
         st.session_state.tt_duplicado = False
         st.session_state["tt_conflitos_freq"] = []
         st.session_state["tt_limpar_numeracao"] = True
+        st.session_state.pop("tt_largura", None)
         for i in range(st.session_state.get("tt_num_canais", 1)):
             st.session_state.pop(f"tt_freq_{i}", None)
         st.session_state["tt_num_canais"] = 1
