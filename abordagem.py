@@ -615,6 +615,15 @@ st.markdown(f"""
   .ute-table th {{ background-color: #f2f2f2; color: #333; }}
   .copyable-cell {{ cursor: pointer; color: #14337b; font-weight: bold; }}
   .copyable-cell:hover {{ text-decoration: underline; background-color: #f0f0f0; }}
+
+  /* Força texto branco em todos os alertas de fundo vermelho */
+  div[style*="d32f2f" i],
+  div[style*="d32f2f" i] *,
+  div[style*="211, 47, 47"],
+  div[style*="211, 47, 47"] * {{
+      color: #FFFFFF !important;
+      -webkit-text-fill-color: #FFFFFF !important;
+  }}
 </style>
 """, unsafe_allow_html=True)
 
